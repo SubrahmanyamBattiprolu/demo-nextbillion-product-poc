@@ -243,6 +243,7 @@ class SyncProductJob implements ShouldQueue
             }
             $state->ecommerce_product_id = $result->remoteId ?? $state->ecommerce_product_id;
             $state->failed_attempts = 0;
+            $state->retry_rounds = 0;
             $state->last_error = null;
             $state->last_failed_at = null;
             $state->lease_token = null;
@@ -325,6 +326,7 @@ class SyncProductJob implements ShouldQueue
             $state->lease_token = null;
             $state->lease_expires_at = null;
             $state->failed_attempts = 0;
+            $state->retry_rounds = 0;
             $state->last_error = null;
             $state->last_failed_at = null;
             // Whatever happens next, the store copy is archived now.
@@ -387,12 +389,20 @@ class SyncProductJob implements ShouldQueue
 
             $exhausted = ! $retryable || $state->failed_attempts >= $settings->maxAttempts;
             $state->workflow_status = $exhausted ? ProductWorkflowStatus::Failed : ProductWorkflowStatus::Retrying;
+            if (! $retryable) {
+                // The store rejected this data; resending the same data cannot
+                // succeed, so no automatic rounds. An ERP change resets this.
+                $state->retry_rounds = max($state->retry_rounds, $settings->maxRetryRounds);
+            }
             // While this job waits to retry it counts as the queued job (coalescing).
             $state->queued_at = $exhausted ? null : now();
             $state->save();
 
+            $manual = $exhausted && $state->needsManualRetry($settings)
+                ? '. Automatic retries used up; waits for an ERP change or product-sync:retry-failed --force'
+                : '';
             SyncLogger::record($this->syncRunId, $this->sku, $action, SyncLogStatus::Failed,
-                ($exhausted ? 'Gave up: ' : 'Will retry: ').$e->getMessage()." (failure {$state->failed_attempts} of {$settings->maxAttempts})",
+                ($exhausted ? 'Gave up: ' : 'Will retry: ').$e->getMessage()." (failure {$state->failed_attempts} of {$settings->maxAttempts}){$manual}",
                 $e->httpStatus, request: $payload, response: $e->responseBody);
 
             if ($exhausted) {

@@ -28,6 +28,7 @@ final class SyncSettings
         public readonly bool $deletionEnabled,
         public readonly int $deletionMaxCount,
         public readonly int $deletionMaxPercent,
+        public readonly int $maxRetryRounds,
     ) {}
 
     public static function for(?IntegrationConfig $config = null): self
@@ -56,6 +57,7 @@ final class SyncSettings
             deletionEnabled: is_bool($settings['deletion']['enabled'] ?? null) ? $settings['deletion']['enabled'] : (bool) config('product_sync.deletion.enabled'),
             deletionMaxCount: $int($settings['deletion']['max_count'] ?? null, (int) config('product_sync.deletion.max_count'), 0, PHP_INT_MAX),
             deletionMaxPercent: $int($settings['deletion']['max_percent'] ?? null, (int) config('product_sync.deletion.max_percent'), 0, 100),
+            maxRetryRounds: $int($settings['max_retry_rounds'] ?? null, max(0, (int) config('product_sync.retry.max_automatic_rounds')), 0, 100),
         );
     }
 

@@ -77,10 +77,11 @@ final class ProductObservationRecorder
         $this->assertInTransaction();
         $now = now();
         $states = $this->lockStates($config, array_column($products, 'sku'), $now);
+        $settings = SyncSettings::for($config);
 
         $result = ['jobs' => [], 'queued' => 0, 'skipped' => 0, 'stale' => 0];
         foreach ($products as $product) {
-            $outcome = $this->observe($config, $run, $states[$product['sku']], $product, $hashes[$product['sku']], $filterConfig, $seq, $markSeen, $now);
+            $outcome = $this->observe($config, $run, $states[$product['sku']], $product, $hashes[$product['sku']], $filterConfig, $settings, $seq, $markSeen, $now);
 
             if ($outcome instanceof SyncProductJob) {
                 $result['jobs'][] = $outcome;
@@ -151,7 +152,7 @@ final class ProductObservationRecorder
     }
 
     /** @return SyncProductJob|string the job to dispatch, or the outcome name */
-    private function observe(IntegrationConfig $config, SyncRun $run, ProductSyncState $state, array $product, string $hash, FilterConfig $filterConfig, int $seq, bool $markSeen, Carbon $now): SyncProductJob|string
+    private function observe(IntegrationConfig $config, SyncRun $run, ProductSyncState $state, array $product, string $hash, FilterConfig $filterConfig, SyncSettings $settings, int $seq, bool $markSeen, Carbon $now): SyncProductJob|string
     {
         if ($markSeen) {
             // Present in this snapshot, whatever its age.
@@ -188,8 +189,9 @@ final class ProductObservationRecorder
             $state->source_hash = $hash;
             $state->source_hash_changed_at = $now;
             $state->desired_version = $state->desired_version + 1;
-            // New data gets a fresh retry budget.
+            // New data gets a fresh retry budget, automatic rounds included.
             $state->failed_attempts = 0;
+            $state->retry_rounds = 0;
         }
         // Always keep the newest payload; fields outside the hash may change without a new version.
         $state->desired_payload = $product;
@@ -215,9 +217,16 @@ final class ProductObservationRecorder
                 $outcome = 'coalesced';
             } elseif ($coolingDown) {
                 $outcome = 'failed_cooldown';
+            } elseif (! $changed && $state->needsManualRetry($settings)) {
+                // Same data that already failed max_retry_rounds times: stop retrying it.
+                $outcome = 'needs_manual_retry';
             } else {
                 if ($state->workflow_status === ProductWorkflowStatus::Failed) {
+                    // An automatic retry of unchanged data uses up one round.
                     $state->failed_attempts = 0;
+                    if (! $changed) {
+                        $state->retry_rounds++;
+                    }
                 }
                 $state->queued_at = $now;
                 if (! $processing) {

@@ -323,14 +323,21 @@ final class ProductDeletionService
     {
         $jobs = [];
         $cooldown = now()->subMinutes((int) config('product_sync.failed_cooldown_minutes'));
+        $settings = SyncSettings::for($run->integrationConfig);
 
         $states = ProductSyncState::where('integration_config_id', $run->integration_config_id)
             ->whereIn('sku', $skus)->orderBy('id')->lockForUpdate()->get();
 
         foreach ($states as $state) {
             $coolingDown = $state->workflow_status === ProductWorkflowStatus::Failed && $state->last_failed_at?->gt($cooldown);
-            if ($this->queueFresh($state) || $state->leaseActive() || $coolingDown) {
+            if ($this->queueFresh($state) || $state->leaseActive() || $coolingDown || $state->needsManualRetry($settings)) {
                 continue;
+            }
+            if ($state->workflow_status === ProductWorkflowStatus::Failed) {
+                // An automatic retry of a failed deletion uses up one round.
+                $state->retry_rounds++;
+                $state->failed_attempts = 0;
+                $state->workflow_status = ProductWorkflowStatus::PendingDeletion;
             }
             $state->queued_at = now();
             $state->save();

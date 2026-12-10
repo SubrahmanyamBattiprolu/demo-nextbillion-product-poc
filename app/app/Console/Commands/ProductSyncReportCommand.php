@@ -6,6 +6,7 @@ use App\Models\IntegrationConfig;
 use App\Models\ProductSyncState;
 use App\Models\SyncRun;
 use App\Sync\ProductDeletionService;
+use App\Sync\ProductRetryService;
 use Illuminate\Console\Command;
 
 class ProductSyncReportCommand extends Command
@@ -39,6 +40,8 @@ class ProductSyncReportCommand extends Command
             ->groupBy('workflow_status')->orderBy('workflow_status')
             ->pluck('total', 'workflow_status')->map(fn ($n) => (int) $n)->all();
 
+        $manual = app(ProductRetryService::class)->needingManualRetry($run->integrationConfig);
+
         if ($this->option('json')) {
             $this->line(json_encode([
                 'run' => $run->only(['uuid', 'type', 'status', 'started_at', 'finished_at', 'pages_fetched', 'total_pages',
@@ -46,6 +49,7 @@ class ProductSyncReportCommand extends Command
                     'deleted_count', 'failed_count', 'deletion_status', 'deletion_candidates', 'error_message']),
                 'integration' => $run->integrationConfig->slug,
                 'workflow_status' => $statuses,
+                'needs_manual_retry' => $manual,
                 'deletion_report' => $run->deletion_report,
             ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
@@ -65,6 +69,9 @@ class ProductSyncReportCommand extends Command
         ]);
 
         $this->table(['Workflow status', 'Products'], collect($statuses)->map(fn ($n, $s) => [$s, $n])->values()->all());
+        if ($manual !== []) {
+            $this->warn('Needs manual retry (automatic retries used up): '.implode(', ', $manual));
+        }
 
         $report = $run->deletion_report;
         if ($report && ($report['candidates'] || $report['excluded'] || $report['already_pending'])) {

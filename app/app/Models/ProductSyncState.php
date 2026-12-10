@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\ProductWorkflowStatus;
+use App\Sync\SyncSettings;
 use App\Sync\Decisions\ProductSyncDecision;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
@@ -28,6 +29,7 @@ class ProductSyncState extends Model
     protected $attributes = [
         'is_pending' => false,
         'failed_attempts' => 0,
+        'retry_rounds' => 0,
         'workflow_status' => 'new',
         'desired_version' => 0,
     ];
@@ -44,6 +46,7 @@ class ProductSyncState extends Model
         return [
             'is_pending' => 'boolean',
             'failed_attempts' => 'integer',
+            'retry_rounds' => 'integer',
             'source_hash_changed_at' => 'datetime',
             'synced_at' => 'datetime',
             'last_decided_at' => 'datetime',
@@ -83,6 +86,16 @@ class ProductSyncState extends Model
     }
 
     /** A job currently holds this product. */
+    /**
+     * Failed, and automatic retries are used up: only an ERP change or a
+     * forced retry (product-sync:retry-failed --force) re-queues it.
+     */
+    public function needsManualRetry(SyncSettings $settings): bool
+    {
+        return $this->workflow_status === ProductWorkflowStatus::Failed
+            && $this->retry_rounds >= $settings->maxRetryRounds;
+    }
+
     public function leaseActive(): bool
     {
         return $this->lease_token !== null && $this->lease_expires_at !== null && $this->lease_expires_at->isFuture();

@@ -104,6 +104,19 @@ return [
     ],
 
     // A product marked queued for longer than this is assumed to have lost its job.
+    /*
+     | Automatic retries of a failed product. A failed product is re-queued
+     | automatically (scheduled retry-failed, full scans after the cooldown,
+     | the deletion step) at most max_automatic_rounds times. After that, or at
+     | once when the store rejects it permanently (4xx other than 408/429), it
+     | stays failed until its ERP data changes or someone runs
+     | `product-sync:retry-failed --force`. A successful push resets the count.
+     | Integration settings may override it with max_retry_rounds (0 to 100).
+     */
+    'retry' => [
+        'max_automatic_rounds' => (int) env('PRODUCT_SYNC_MAX_RETRY_ROUNDS', 3),
+    ],
+
     'queued_stale_minutes' => 30,
 
     // A product that exhausted its retries is queued again by a later scan only

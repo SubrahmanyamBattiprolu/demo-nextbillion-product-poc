@@ -18,10 +18,11 @@ use Illuminate\Support\Facades\DB;
  * Re-queues products whose sync failed for good (workflow_status = failed).
  *
  * Eligible: failed, not tombstoned, has ERP data, no job holds it, and, unless
- * forced, its last failure is older than failed_cooldown_minutes. A failed
- * pending deletion is retried as a deletion (the job rechecks it first).
- * Each retry gets a fresh failure budget. Retried jobs are grouped under a
- * sync_runs row of type "retry".
+ * forced, its last failure is older than failed_cooldown_minutes and it has
+ * automatic retry rounds left (retry.max_automatic_rounds). A failed pending
+ * deletion is retried as a deletion (the job rechecks it first). Each retry
+ * gets a fresh failure budget; an automatic one uses up a round, a forced one
+ * does not. Retried jobs are grouped under a sync_runs row of type "retry".
  */
 final class ProductRetryService
 {
@@ -31,6 +32,21 @@ final class ProductRetryService
         return $this->query($config, $skus, $force)->get()
             ->reject(fn (ProductSyncState $s) => $s->leaseActive())
             ->pluck('sku')->values()->all();
+    }
+
+    /**
+     * Failed products whose automatic retries are used up: they wait for an
+     * ERP change or a forced retry.
+     *
+     * @return list<string>
+     */
+    public function needingManualRetry(IntegrationConfig $config): array
+    {
+        return ProductSyncState::where('integration_config_id', $config->id)
+            ->where('workflow_status', ProductWorkflowStatus::Failed)
+            ->whereNull('tombstoned_at')
+            ->where('retry_rounds', '>=', SyncSettings::for($config)->maxRetryRounds)
+            ->orderBy('sku')->pluck('sku')->all();
     }
 
     /** @return array{run: ?SyncRun, skus: list<string>} */
@@ -59,6 +75,9 @@ final class ProductRetryService
                     continue;
                 }
                 $state->failed_attempts = 0;
+                if (! $force) {
+                    $state->retry_rounds++;
+                }
                 $state->last_error = null;
                 $state->queued_at = now();
                 $state->workflow_status = $state->deletion_requested_at !== null
@@ -98,8 +117,10 @@ final class ProductRetryService
             ->whereNull('tombstoned_at')
             ->whereNotNull('desired_payload')
             ->when($skus !== [], fn ($q) => $q->whereIn('sku', $skus))
-            ->when(! $force, fn ($q) => $q->where(fn ($q) => $q
-                ->whereNull('last_failed_at')
-                ->orWhere('last_failed_at', '<=', now()->subMinutes((int) config('product_sync.failed_cooldown_minutes')))));
+            ->when(! $force, fn ($q) => $q
+                ->where('retry_rounds', '<', SyncSettings::for($config)->maxRetryRounds)
+                ->where(fn ($q) => $q
+                    ->whereNull('last_failed_at')
+                    ->orWhere('last_failed_at', '<=', now()->subMinutes((int) config('product_sync.failed_cooldown_minutes')))));
     }
 }
