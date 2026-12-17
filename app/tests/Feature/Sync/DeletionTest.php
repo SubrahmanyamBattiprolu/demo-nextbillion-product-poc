@@ -14,7 +14,8 @@ use App\Models\IntegrationConfig;
 use App\Models\ProductSyncLog;
 use App\Models\ProductSyncState;
 use App\Models\SyncRun;
-use App\Sync\ProductDeletionService;
+use App\Sync\Deletion\DeletionReporter;
+use App\Sync\Deletion\ProductDeletionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -91,7 +92,7 @@ class DeletionTest extends TestCase
         $this->assertSame([], $this->deletionLogs());
         $this->assertSame($pushedBefore, Queue::pushed(SyncProductJob::class)->count());
         $this->assertSame(self::SYNCED, EcommerceProduct::where('status', EcommerceProductStatus::Active)->count());
-        Storage::disk('local')->assertMissing(ProductDeletionService::reportPath($run));
+        Storage::disk('local')->assertMissing(DeletionReporter::path($run));
     }
 
     public function test_a_scan_that_fails_validation_never_deletes(): void
@@ -161,7 +162,7 @@ class DeletionTest extends TestCase
         Queue::assertPushed(SyncProductJob::class, fn ($j) => $j->sku === 'ERP-0001' && $j->syncRunId === $run->id);
         $this->assertSame(["ERP-0001 pending: Deletion scheduled: missing from completed scan {$run->uuid}"], $this->deletionLogs());
 
-        $report = json_decode(Storage::disk('local')->get(ProductDeletionService::reportPath($run)), true);
+        $report = json_decode(Storage::disk('local')->get(DeletionReporter::path($run)), true);
         $this->assertSame('scheduled', $report['decision']);
         $this->assertSame(['ERP-0001'], array_column($report['candidates'], 'sku'));
         $this->assertSame(16, $report['in_scope']);
@@ -230,7 +231,7 @@ class DeletionTest extends TestCase
         $this->assertSame(self::SYNCED, EcommerceProduct::where('status', EcommerceProductStatus::Active)->count());
         $this->assertCount(4, array_filter($this->deletionLogs(), fn ($l) => str_contains($l, 'threshold exceeded, held for review')));
 
-        $report = json_decode(Storage::disk('local')->get(ProductDeletionService::reportPath($run)), true);
+        $report = json_decode(Storage::disk('local')->get(DeletionReporter::path($run)), true);
         $this->assertSame('deletion_review', $report['decision']);
         $this->assertSame(25, (int) $report['threshold']['candidate_percent']);
         $this->assertSame(['ERP-0001', 'ERP-0002', 'ERP-0003', 'ERP-0005'], array_column($report['candidates'], 'sku'));

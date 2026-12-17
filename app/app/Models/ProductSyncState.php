@@ -3,9 +3,11 @@
 namespace App\Models;
 
 use App\Enums\ProductWorkflowStatus;
-use App\Sync\SyncSettings;
 use App\Sync\Decisions\ProductSyncDecision;
+use App\Sync\SyncSettings;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use InvalidArgumentException;
@@ -67,6 +69,26 @@ class ProductSyncState extends Model
         ];
     }
 
+    /** @param  Builder<self>  $query */
+    #[Scope]
+    protected function forProduct(Builder $query, int $integrationConfigId, string $sku): void
+    {
+        $query->where('integration_config_id', $integrationConfigId)->where('sku', $sku);
+    }
+
+    /**
+     * Products of an integration that it has pushed to the store and not deleted since.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function inStore(Builder $query, int $integrationConfigId): void
+    {
+        $query->where('integration_config_id', $integrationConfigId)
+            ->whereNull('tombstoned_at')
+            ->whereNotNull('synced_hash');
+    }
+
     /** @return BelongsTo<IntegrationConfig, $this> */
     public function integrationConfig(): BelongsTo
     {
@@ -85,7 +107,6 @@ class ProductSyncState extends Model
         return $this->belongsTo(SyncRun::class, 'last_seen_run_id');
     }
 
-    /** A job currently holds this product. */
     /**
      * Failed, and automatic retries are used up: only an ERP change or a
      * forced retry (product-sync:retry-failed --force) re-queues it.
@@ -96,6 +117,7 @@ class ProductSyncState extends Model
             && $this->retry_rounds >= $settings->maxRetryRounds;
     }
 
+    /** A job currently holds this product. */
     public function leaseActive(): bool
     {
         return $this->lease_token !== null && $this->lease_expires_at !== null && $this->lease_expires_at->isFuture();

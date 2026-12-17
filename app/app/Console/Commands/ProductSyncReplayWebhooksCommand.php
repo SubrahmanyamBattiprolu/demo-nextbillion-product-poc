@@ -2,10 +2,8 @@
 
 namespace App\Console\Commands;
 
-use App\Enums\WebhookEventStatus;
-use App\Jobs\ProcessErpWebhookJob;
 use App\Models\IntegrationConfig;
-use App\Models\WebhookEvent;
+use App\Sync\Webhooks\WebhookReplayService;
 use Illuminate\Console\Command;
 
 class ProductSyncReplayWebhooksCommand extends Command
@@ -18,7 +16,7 @@ class ProductSyncReplayWebhooksCommand extends Command
 
     protected $description = 'Queue failed (and stuck) ERP webhook events for processing again';
 
-    public function handle(): int
+    public function handle(WebhookReplayService $replays): int
     {
         $slug = $this->argument('integration');
         $config = $slug ? IntegrationConfig::where('slug', $slug)->first() : null;
@@ -28,16 +26,7 @@ class ProductSyncReplayWebhooksCommand extends Command
             return self::FAILURE;
         }
 
-        $stuckBefore = now()->subMinutes((int) $this->option('stuck'));
-        $events = WebhookEvent::query()
-            ->when($config, fn ($q) => $q->where('integration_config_id', $config->id))
-            ->when($this->option('event'), fn ($q, $ids) => $q->whereIn('event_id', $ids))
-            ->where(fn ($q) => $q->where('status', WebhookEventStatus::Failed)
-                ->orWhere(fn ($q) => $q->whereIn('status', [WebhookEventStatus::Received, WebhookEventStatus::Processing])
-                    ->where('updated_at', '<', $stuckBefore)))
-            ->orderBy('id')
-            ->get();
-
+        $events = $replays->eligible($config, (array) $this->option('event'), (int) $this->option('stuck'));
         $ids = $events->pluck('event_id')->implode(', ');
         if ($this->option('dry-run')) {
             $this->line('Eligible: '.$events->count().($ids ? " ({$ids})" : ''));
@@ -45,10 +34,7 @@ class ProductSyncReplayWebhooksCommand extends Command
             return self::SUCCESS;
         }
 
-        foreach ($events as $event) {
-            $event->update(['status' => WebhookEventStatus::Received]);
-            ProcessErpWebhookJob::dispatch($event->id);
-        }
+        $replays->replay($events);
         $this->line('Queued '.$events->count().($ids ? " ({$ids})" : ''));
 
         return self::SUCCESS;

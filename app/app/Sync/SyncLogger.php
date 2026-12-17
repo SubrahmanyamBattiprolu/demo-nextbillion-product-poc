@@ -13,7 +13,11 @@ use App\Models\ProductSyncLog;
  */
 final class SyncLogger
 {
-    public static function record(
+    /**
+     * @param  ?array<string, mixed>  $request
+     * @param  ?array<string, mixed>  $response
+     */
+    public function record(
         int $syncRunId,
         string $sku,
         SyncAction $action,

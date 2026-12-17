@@ -1,5 +1,9 @@
 <?php
 
+use App\Sync\Erp\ErpProductClient;
+use App\Sync\Queue\LaravelSyncQueue;
+use App\Sync\Store\EcommerceProductClient;
+
 /*
 |--------------------------------------------------------------------------
 | Product sync (ERP → eCommerce)
@@ -17,7 +21,36 @@
 
 return [
 
-    // Queue for SyncProductJob, on the default (database) connection.
+    /*
+     | The systems the sync talks to. Each driver name below is a key of the
+     | matching list under "available". To add one, write a class that implements
+     | the interface, list it, and select it in .env.
+     */
+    'drivers' => [
+        'erp' => env('PRODUCT_SYNC_ERP_DRIVER', 'mock'),
+        'store' => env('PRODUCT_SYNC_STORE_DRIVER', 'mock'),
+        'queue' => env('PRODUCT_SYNC_QUEUE_DRIVER', 'laravel'),
+    ],
+
+    'available' => [
+        // App\Sync\Contracts\ErpProductSource
+        'erp' => [
+            'mock' => ErpProductClient::class,
+        ],
+        // App\Sync\Contracts\StoreProductDestination
+        'store' => [
+            'mock' => EcommerceProductClient::class,
+        ],
+        // App\Sync\Contracts\SyncQueue
+        'queue' => [
+            'laravel' => LaravelSyncQueue::class,
+        ],
+    ],
+
+    // Laravel queue connection (config/queue.php) for sync jobs; null = QUEUE_CONNECTION.
+    'queue_connection' => env('PRODUCT_SYNC_QUEUE_CONNECTION'),
+
+    // Queue name for sync jobs on that connection.
     'queue' => env('PRODUCT_SYNC_QUEUE', 'default'),
 
     'erp' => [

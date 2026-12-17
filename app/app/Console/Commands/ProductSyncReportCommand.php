@@ -2,11 +2,9 @@
 
 namespace App\Console\Commands;
 
-use App\Models\IntegrationConfig;
-use App\Models\ProductSyncState;
-use App\Models\SyncRun;
-use App\Sync\ProductDeletionService;
-use App\Sync\ProductRetryService;
+use App\Sync\Deletion\DeletionReporter;
+use App\Sync\Reporting\SyncReportService;
+use App\Sync\Retry\ProductRetryService;
 use Illuminate\Console\Command;
 
 class ProductSyncReportCommand extends Command
@@ -18,29 +16,17 @@ class ProductSyncReportCommand extends Command
 
     protected $description = 'Show a sync run, product workflow totals and the deletion report';
 
-    public function handle(): int
+    public function handle(SyncReportService $reports, ProductRetryService $retries): int
     {
-        $query = SyncRun::with('integrationConfig')->latest('id');
-        if ($this->argument('run')) {
-            $query->where('uuid', $this->argument('run'));
-        }
-        if ($slug = $this->option('integration')) {
-            $query->whereIn('integration_config_id', IntegrationConfig::where('slug', $slug)->select('id'));
-        }
-        $run = $query->first();
-
+        $run = $reports->findRun($this->argument('run'), $this->option('integration'));
         if ($run === null) {
             $this->error('No matching run.');
 
             return self::FAILURE;
         }
 
-        $statuses = ProductSyncState::where('integration_config_id', $run->integration_config_id)
-            ->selectRaw('workflow_status, count(*) as total')
-            ->groupBy('workflow_status')->orderBy('workflow_status')
-            ->pluck('total', 'workflow_status')->map(fn ($n) => (int) $n)->all();
-
-        $manual = app(ProductRetryService::class)->needingManualRetry($run->integrationConfig);
+        $statuses = $reports->workflowTotals($run->integration_config_id);
+        $manual = $retries->needingManualRetry($run->integrationConfig);
 
         if ($this->option('json')) {
             $this->line(json_encode([
@@ -84,7 +70,7 @@ class ProductSyncReportCommand extends Command
                 ...array_map(fn ($c) => [$c['sku'], 'already pending', $c['last_seen_at'] ?? '-'], $report['already_pending']),
             ];
             $this->table(['SKU', 'Decision', 'Last seen'], $rows);
-            $this->line('Report file: storage/app/private/'.ProductDeletionService::reportPath($run));
+            $this->line('Report file: storage/app/private/'.DeletionReporter::path($run));
         }
 
         return self::SUCCESS;

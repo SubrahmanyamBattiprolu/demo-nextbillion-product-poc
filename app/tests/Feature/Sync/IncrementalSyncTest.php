@@ -11,11 +11,11 @@ use App\Models\EcommerceProduct;
 use App\Models\ErpProduct;
 use App\Models\ProductSyncState;
 use App\Models\SyncRun;
+use App\Sync\Deletion\DeletionReporter;
 use App\Sync\Exceptions\ScanAlreadyRunning;
-use App\Sync\ObservationSequence;
-use App\Sync\ProductDeletionService;
-use App\Sync\ProductObservationRecorder;
-use App\Sync\ProductReconciliationService;
+use App\Sync\Observation\ObservationSequence;
+use App\Sync\Observation\ProductObservationRecorder;
+use App\Sync\Scan\IncrementalSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
@@ -47,7 +47,7 @@ class IncrementalSyncTest extends TestCase
 
     private function incremental(): SyncRun
     {
-        return app(ProductReconciliationService::class)->runIncremental($this->config->fresh());
+        return app(IncrementalSyncService::class)->runIncremental($this->config->fresh());
     }
 
     private function updateErp(string $sku, array $attributes): void
@@ -161,7 +161,7 @@ class IncrementalSyncTest extends TestCase
 
         $this->assertSame(DeletionStatus::Review, $run->deletion_status);
         $this->assertSame(0, ProductSyncState::whereNotNull('deletion_requested_at')->count());
-        Storage::disk('local')->assertExists(ProductDeletionService::reportPath($run));
+        Storage::disk('local')->assertExists(DeletionReporter::path($run));
 
         $this->artisan('product-sync:approve-deletions', ['run' => $run->uuid, '--force' => true])
             ->expectsOutput('Scheduled 4 deletion(s).')->assertSuccessful();
@@ -234,8 +234,8 @@ class IncrementalSyncTest extends TestCase
         $new = [...$old, 'price' => '77.00'];
 
         // A scan page read first (lower ticket) but saved after a webhook's later read.
-        $earlier = ObservationSequence::next();
-        $later = ObservationSequence::next();
+        $earlier = app(ObservationSequence::class)->next();
+        $later = app(ObservationSequence::class)->next();
         $run = SyncRun::latest('id')->first();
         $record = fn (array $p, int $seq) => DB::transaction(fn () => $recorder->record(
             $this->config, $run, [$p], $recorder->hashAll([$p], $hashConfig), $this->config->filterConfig(), $seq, markSeen: false));

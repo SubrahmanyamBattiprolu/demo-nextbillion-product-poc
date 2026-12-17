@@ -2,10 +2,9 @@
 
 namespace App\Jobs;
 
-use App\Sync\Webhooks\WebhookSignature;
+use App\Services\Mock\ErpWebhookSender;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Http;
 
 /**
  * Development only: the mock ERP delivering a signed webhook. Queued so the
@@ -17,6 +16,7 @@ class SendMockErpWebhookJob implements ShouldQueue
 
     public int $tries = 5;
 
+    /** @param  array<string, mixed>  $event */
     public function __construct(public array $event)
     {
         $this->onQueue(config('product_sync.queue'));
@@ -28,19 +28,8 @@ class SendMockErpWebhookJob implements ShouldQueue
         return [5, 15, 60, 300];
     }
 
-    public function handle(): void
+    public function handle(ErpWebhookSender $sender): void
     {
-        $body = json_encode($this->event, JSON_UNESCAPED_SLASHES);
-        $timestamp = time();
-
-        Http::withBody($body, 'application/json')
-            ->withHeaders([
-                WebhookSignature::TIMESTAMP_HEADER => (string) $timestamp,
-                WebhookSignature::SIGNATURE_HEADER => WebhookSignature::sign((string) config('mock_apis.erp_webhooks.secret'), $timestamp, $body),
-            ])
-            ->acceptJson()
-            ->timeout(10)
-            ->post((string) config('mock_apis.erp_webhooks.url'))
-            ->throw();
+        $sender->send($this->event);
     }
 }

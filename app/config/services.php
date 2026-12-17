@@ -35,4 +35,10 @@ return [
         ],
     ],
 
+    'dummyjson' => [
+        'base_url' => env('DUMMYJSON_BASE_URL', 'https://dummyjson.com'),
+        'page_size' => (int) env('DUMMYJSON_PAGE_SIZE', 50),
+        'disk' => env('DUMMYJSON_EXPORT_DISK', 'public'),
+    ],
+
 ];

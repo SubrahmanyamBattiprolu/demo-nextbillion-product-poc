@@ -3,7 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\SyncRun;
-use App\Sync\ProductDeletionService;
+use App\Sync\Deletion\ProductDeletionService;
 use Illuminate\Console\Command;
 use RuntimeException;
 

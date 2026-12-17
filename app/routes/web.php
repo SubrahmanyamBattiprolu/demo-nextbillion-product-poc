@@ -7,4 +7,4 @@ Route::get('/', function () {
     return view('welcome');
 });
 Route::get('/products', [ProductsController::class, 'getProducts']);
-Route::get('/orders', [ProductsController::class, 'get']);
+Route::get('/orders', [ProductsController::class, 'getOrders']);

@@ -6,7 +6,7 @@ use App\Jobs\SyncProductJob;
 use App\Models\IntegrationConfig;
 use App\Models\ProductSyncState;
 use App\Models\SyncRun;
-use App\Sync\ProductReconciliationService;
+use App\Sync\Scan\ProductReconciliationService;
 use Closure;
 use Database\Seeders\MockApiSeeder;
 use Illuminate\Http\Client\Request;

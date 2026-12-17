@@ -2,12 +2,15 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\SelectsIntegrations;
 use App\Models\IntegrationConfig;
-use App\Sync\ProductRetryService;
+use App\Sync\Retry\ProductRetryService;
 use Illuminate\Console\Command;
 
 class ProductSyncRetryFailedCommand extends Command
 {
+    use SelectsIntegrations;
+
     protected $signature = 'product-sync:retry-failed
         {integration? : Integration slug (default: every active integration)}
         {--sku=* : Only these SKUs}
@@ -18,14 +21,8 @@ class ProductSyncRetryFailedCommand extends Command
 
     public function handle(ProductRetryService $service): int
     {
-        $slug = $this->argument('integration');
-        $configs = $slug
-            ? IntegrationConfig::where('slug', $slug)->get()
-            : IntegrationConfig::where('is_active', true)->orderBy('id')->get();
-
+        $configs = $this->selectedIntegrations();
         if ($configs->isEmpty()) {
-            $this->error($slug ? "Unknown integration: {$slug}" : 'No active integrations.');
-
             return self::FAILURE;
         }
 

@@ -41,7 +41,18 @@ Full design notes with flow diagrams:
 docker-compose.yml     app (php-fpm), nginx, mysql
 docker/                Dockerfile for PHP, nginx config
 app/                   the Laravel application
-  app/Sync/            sync services: scan, recorder, filters, deletion, retry
+  app/Sync/            the sync, one folder per concern:
+    Contracts/           interfaces for the ERP, store and queue
+    Http/                sending API requests (timeouts, retries)
+    Erp/, Store/         API endpoints, and the clients that interpret them
+    Scan/                full scan and incremental sync
+    Observation/         recording what was read from the ERP
+    Filtering/, Hashing/, Decisions/   what changed and whether to push it
+    Push/                pushing one product: claim, push, record the result
+    Deletion/, Retry/    archiving missing products, retrying failed ones
+    Webhooks/            receiving, processing and replaying ERP webhooks
+    Queue/, Reporting/   queuing sync work, reading runs for reports
+  app/Services/        services behind the controllers: mock API data access, dummyjson export
   app/Jobs/            SyncProductJob, ProcessErpWebhookJob, mock webhook sender
   app/Http/Controllers/Mock/      mock ERP and store APIs
   app/Http/Controllers/Webhooks/  inbound ERP webhook endpoint
@@ -151,6 +162,10 @@ Main settings, all in `app/.env`:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
+| `PRODUCT_SYNC_ERP_DRIVER` | `mock` | ERP to read from, see [Swapping systems](#swapping-systems) |
+| `PRODUCT_SYNC_STORE_DRIVER` | `mock` | Store to write to |
+| `PRODUCT_SYNC_QUEUE_DRIVER` | `laravel` | How sync work is queued |
+| `PRODUCT_SYNC_QUEUE_CONNECTION` | `QUEUE_CONNECTION` | Laravel queue connection for sync jobs |
 | `PRODUCT_SYNC_QUEUE` | `default` | Queue for sync jobs |
 | `PRODUCT_SYNC_SCHEDULE_ENABLED` | `true` | Register the schedule |
 | `PRODUCT_SYNC_RECONCILE_CRON` | `0 * * * *` | Full scan schedule |
@@ -168,6 +183,47 @@ Per-integration settings (`integration_configs.settings`) override several of
 these: page size, HTTP timeout, `max_attempts`, `max_retry_rounds`, the hash
 fields and the deletion threshold. Filters live in `integration_configs.filters`.
 See `MockApiSeeder` for a full example.
+
+## Swapping systems
+
+The sync depends on three interfaces in `app/Sync/Contracts/`:
+
+| Interface | Used for | Default implementation |
+| --- | --- | --- |
+| `ErpProductSource` | Reading products from the ERP | `ErpProductClient` (`mock`) |
+| `StoreProductDestination` | Writing products to the store | `EcommerceProductClient` (`mock`) |
+| `SyncQueue` | Queuing sync work | `LaravelSyncQueue` (`laravel`) |
+
+To use another ERP or store:
+
+1. Write a class that implements the interface. Its comments state the product
+   format and which exceptions to throw. For an HTTP API, put the endpoints in
+   their own class that sends through `ApiRequestSender`, as `ErpApi` does.
+2. Add it to `available` in `config/product_sync.php`, e.g.
+   `'erp' => ['mock' => ..., 'acme' => AcmeErpClient::class]`.
+3. Set `PRODUCT_SYNC_ERP_DRIVER=acme` (or `PRODUCT_SYNC_STORE_DRIVER`) and
+   restart the queue workers.
+
+To use another Laravel queue backend (Redis, SQS, RabbitMQ), no class is needed:
+set `PRODUCT_SYNC_QUEUE_CONNECTION` to a connection in `config/queue.php`.
+
+### Adding a resource
+
+The API requests work for any resource, such as orders or stock:
+
+1. Add a case with its URL path to `ErpResource` and/or `StoreResource`.
+2. To read it from the ERP, write its `ErpRecordRules` (which fields a valid
+   record has) and read it with `ErpResourceReader`, as `ErpProductClient` does.
+3. To write it to the store, use `StoreResourceWriter`, as
+   `EcommerceProductClient` does.
+
+Only the requests are shared. Recording, change detection and the push job
+(`product_sync_states`, `SyncProductJob`) are for products.
+
+### Limits
+
+A driver applies to every integration. Product ids from the ERP and the store
+must be integers.
 
 ## Tests
 
