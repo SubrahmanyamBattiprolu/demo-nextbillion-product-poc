@@ -241,7 +241,7 @@ docker compose exec -e DB_CONNECTION=mysql -e DB_HOST=mysql -e DB_PORT=3306 \
   app php artisan test
 ```
 
-Current result: 425 tests pass on MySQL; on SQLite 424 pass and 1 is skipped
+Current result: 452 tests pass on MySQL; on SQLite 451 pass and 1 is skipped
 (it checks a MySQL JSON column type).
 
 ## Known limitations
